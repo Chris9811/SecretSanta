@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "initialized": false,
+  "globalSalt": "",
+  "event": {
+    "name": "Secret Santa",
+    "budget": "",
+    "date": "",
+    "notes": ""
+  },
+  "drawCompleted": false,
+  "updatedAt": null,
+  "adminVault": null,
+  "envelopes": []
+}

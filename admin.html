@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Secret Santa — Area Admin</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles/main.css" />
+  </head>
+  <body>
+    <div class="snow-layer" aria-hidden="true"></div>
+
+    <main class="app-shell">
+      <header class="top-bar">
+        <a href="./index.html" class="brand">
+          <div class="brand-icon" aria-hidden="true">🎄</div>
+          <div class="brand-text">
+            <h1 id="admin-header-title">Secret Santa</h1>
+            <p class="brand-subtitle">Pannello Organizzatore (Admin)</p>
+          </div>
+        </a>
+        <div class="btn-row">
+          <a href="./index.html" class="nav-pill">🎁 Login Partecipanti</a>
+          <button type="button" id="admin-logout-btn" class="nav-pill hidden">🚪 Esci Admin</button>
+        </div>
+      </header>
+
+      <!-- Loading -->
+      <section id="admin-loading" class="card">
+        <p class="muted">Caricamento configurazione in corso…</p>
+      </section>
+
+      <!-- First-time setup -->
+      <section id="setup-card" class="card hidden" style="max-width: 620px; margin: 0 auto;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Configura il tuo Secret Santa</h2>
+            <p class="card-subtitle">
+              Nessun evento salvato trovato. Crea le credenziali amministratore oppure carica una
+              demo o un file <code>santa-data.json</code> esistente.
+            </p>
+          </div>
+        </div>
+
+        <div id="setup-error" class="alert alert-error hidden"></div>
+
+        <form id="setup-form" class="form-grid">
+          <div class="field">
+            <label for="setup-event-name">Nome Evento</label>
+            <input id="setup-event-name" type="text" value="Secret Santa 2026" required />
+          </div>
+
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="setup-username">Username Admin</label>
+              <input id="setup-username" type="text" value="admin" required />
+            </div>
+            <div class="field">
+              <label for="setup-password">Password Admin</label>
+              <input
+                id="setup-password"
+                type="password"
+                placeholder="Scegli una password sicura"
+                required
+              />
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block">Crea Evento e Accedi</button>
+        </form>
+
+        <hr class="divider" />
+
+        <div class="btn-row">
+          <button type="button" id="load-demo-btn" class="btn btn-green">
+            ✨ Carica Evento Demo (6 partecipanti)
+          </button>
+          <label class="btn btn-secondary" style="cursor: pointer;">
+            📂 Importa santa-data.json
+            <input type="file" id="setup-import-file" accept=".json,application/json" class="hidden" />
+          </label>
+        </div>
+      </section>
+
+      <!-- Admin Login -->
+      <section id="admin-login-card" class="card hidden" style="max-width: 520px; margin: 0 auto;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Accesso Organizzatore</h2>
+            <p class="card-subtitle">
+              Inserisci le credenziali admin per decifrare e gestire partecipanti, esclusioni ed
+              estrazione.
+            </p>
+          </div>
+        </div>
+
+        <div id="admin-login-error" class="alert alert-error hidden"></div>
+
+        <form id="admin-login-form" class="form-grid">
+          <div class="field">
+            <label for="admin-login-username">Username Admin</label>
+            <input id="admin-login-username" type="text" value="admin" autocomplete="username" required />
+          </div>
+          <div class="field">
+            <label for="admin-login-password">Password Admin</label>
+            <input
+              id="admin-login-password"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Password amministratore"
+              required
+            />
+          </div>
+          <button type="submit" id="admin-login-submit" class="btn btn-primary btn-block">
+            Sblocca Pannello Admin
+          </button>
+        </form>
+      </section>
+
+      <!-- Authenticated Admin Dashboard -->
+      <section id="admin-dashboard" class="hidden">
+        <div class="status-bar">
+          <div>
+            <strong id="sync-status-text">Stato salvataggio</strong>
+            <span id="sync-status-detail" style="opacity: 0.85; margin-left: 6px;"></span>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="quick-download-btn" class="btn btn-secondary btn-sm">
+              ⬇️ Scarica santa-data.json
+            </button>
+          </div>
+        </div>
+
+        <nav class="tabs" role="tablist">
+          <button type="button" class="tab-btn is-active" data-tab="participants">
+            👥 Partecipanti (<span id="count-participants">0</span>)
+          </button>
+          <button type="button" class="tab-btn" data-tab="exclusions">
+            🚫 Esclusioni (<span id="count-exclusions">0</span>)
+          </button>
+          <button type="button" class="tab-btn" data-tab="draw">
+            🎲 Estrazione
+          </button>
+          <button type="button" class="tab-btn" data-tab="publish">
+            🚀 Salva & GitHub Pages
+          </button>
+          <button type="button" class="tab-btn" data-tab="settings">
+            ⚙️ Evento & Sicurezza
+          </button>
+        </nav>
+
+        <!-- TAB: PARTICIPANTS -->
+        <div id="tab-participants" class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Gestione Partecipanti</h2>
+              <p class="card-subtitle">
+                Ogni partecipante effettua il login con il proprio username e password.
+              </p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="copy-all-invites-btn" class="btn btn-secondary btn-sm">
+                📋 Copia messaggi invito
+              </button>
+            </div>
+          </div>
+
+          <div id="participant-form-error" class="alert alert-error hidden"></div>
+
+          <form id="participant-form" class="form-grid" style="margin-bottom: 20px;">
+            <input type="hidden" id="p-edit-id" value="" />
+            <div class="form-grid form-grid--3">
+              <div class="field">
+                <label for="p-name">Nome e Cognome</label>
+                <input id="p-name" type="text" placeholder="es. Mario Rossi" required />
+              </div>
+              <div class="field">
+                <label for="p-username">Username</label>
+                <input id="p-username" type="text" placeholder="es. mario.rossi" required />
+              </div>
+              <div class="field">
+                <label for="p-password">Password</label>
+                <div class="input-with-action">
+                  <input id="p-password" type="text" placeholder="Password" required />
+                  <button
+                    type="button"
+                    id="p-gen-pwd-btn"
+                    class="btn btn-secondary btn-sm"
+                    title="Genera password casuale"
+                  >
+                    🎲
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="p-hint">Suggerimenti Regalo / Wishlist (opzionale)</label>
+              <input
+                id="p-hint"
+                type="text"
+                placeholder="Visibile solo a chi pescherà questo partecipante"
+              />
+            </div>
+
+            <div class="btn-row">
+              <button type="submit" id="p-submit-btn" class="btn btn-green">
+                ➕ Aggiungi Partecipante
+              </button>
+              <button type="button" id="p-cancel-edit-btn" class="btn btn-secondary hidden">
+                Annulla Modifica
+              </button>
+            </div>
+          </form>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nome</th>
+                  <th>Username</th>
+                  <th>Password</th>
+                  <th>Suggerimenti</th>
+                  <th>Azioni</th>
+                </tr>
+              </thead>
+              <tbody id="participants-tbody"></tbody>
+            </table>
+          </div>
+
+          <details style="margin-top: 18px;">
+            <summary style="cursor: pointer; font-weight: 700; font-size: 0.92rem;">
+              📥 Importazione rapida multipla (CSV / Testo)
+            </summary>
+            <div style="margin-top: 12px;" class="form-grid">
+              <div class="field">
+                <label for="bulk-import-text">Una riga per persona: Nome; username; password; suggerimenti (opzionale)</label>
+                <textarea
+                  id="bulk-import-text"
+                  placeholder="Mario Rossi; mario; pass123; Ama il caffè&#10;Giulia Bianchi; giulia; pass456; Libri gialli"
+                ></textarea>
+              </div>
+              <div>
+                <button type="button" id="bulk-import-btn" class="btn btn-secondary btn-sm">
+                  Importa Righe
+                </button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- TAB: EXCLUSIONS -->
+        <div id="tab-exclusions" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Esclusioni fra Partecipanti</h2>
+              <p class="card-subtitle">
+                Impedisci che determinate persone si peschino (es. partner, coinquilini o chi si è
+                già fatto il regalo l'anno scorso).
+              </p>
+            </div>
+          </div>
+
+          <div id="feasibility-banner" class="alert alert-info"></div>
+
+          <form id="exclusion-form" class="form-grid">
+            <div class="form-grid form-grid--2">
+              <div class="field">
+                <label for="ex-from">Chi fa il regalo</label>
+                <select id="ex-from"></select>
+              </div>
+              <div class="field">
+                <label for="ex-to">Non può pescare</label>
+                <select id="ex-to"></select>
+              </div>
+            </div>
+
+            <div class="btn-row" style="justify-content: space-between;">
+              <label class="checkbox-row">
+                <input type="checkbox" id="ex-bidirectional" checked />
+                Esclusione reciproca (A ↔ B, es. coppia)
+              </label>
+              <button type="submit" class="btn btn-primary">➕ Aggiungi Esclusione</button>
+            </div>
+          </form>
+
+          <hr class="divider" />
+
+          <h3 style="margin: 0 0 8px; font-size: 1rem;">Esclusioni attive</h3>
+          <div id="exclusions-list" class="exclusion-chips"></div>
+
+          <hr class="divider" />
+
+          <h3 style="margin: 0 0 6px; font-size: 1rem;">Matrice rapida delle esclusioni</h3>
+          <p class="muted" style="margin-top: 0;">
+            Riga = chi fa il regalo · Colonna = destinatario. Clicca su una cella per bloccare (✕)
+            o consentire (✓) l'abbinamento diretto.
+          </p>
+          <div id="exclusion-matrix-wrap" class="table-wrap"></div>
+        </div>
+
+        <!-- TAB: DRAW -->
+        <div id="tab-draw" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Estrazione Casuale</h2>
+              <p class="card-subtitle">
+                L'algoritmo assegna casualmente un destinatario a ciascun partecipante rispettando
+                tutte le esclusioni configurate.
+              </p>
+            </div>
+          </div>
+
+          <div id="draw-feasibility-alert" class="alert alert-info"></div>
+
+          <div class="form-grid" style="margin-bottom: 18px;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="avoid-mutual-pairs" />
+              Evita scambi diretti reciproci (se A pesca B, B non può pescare A)
+            </label>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" id="run-draw-btn" class="btn btn-primary">
+              🎲 Esegui Estrazione Casuale
+            </button>
+            <button type="button" id="clear-draw-btn" class="btn btn-danger hidden">
+              🗑️ Azzera Estrazione
+            </button>
+          </div>
+
+          <div id="draw-status-box" class="alert alert-success hidden" style="margin-top: 18px;"></div>
+
+          <div id="spoiler-section" class="hidden" style="margin-top: 18px;">
+            <div class="btn-row" style="margin-bottom: 12px;">
+              <button type="button" id="toggle-spoilers-btn" class="btn btn-secondary btn-sm">
+                👁️ Mostra Abbinamenti (Attenzione: Spoiler!)
+              </button>
+            </div>
+            <div id="spoilers-table-wrap" class="table-wrap hidden">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Chi fa il regalo</th>
+                    <th>Destinatario estratto</th>
+                  </tr>
+                </thead>
+                <tbody id="spoilers-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: PUBLISH -->
+        <div id="tab-publish" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Salvataggio & Pubblicazione su GitHub Pages</h2>
+              <p class="card-subtitle">
+                Nessun database richiesto: tutti i dati e le buste cifrate dei partecipanti vengono
+                salvati nel file statico <code>data/santa-data.json</code>.
+              </p>
+            </div>
+          </div>
+
+          <div class="alert alert-info">
+            <strong>Come funziona senza DB:</strong> Ogni modifica viene salvata subito nella bozza
+            locale del browser (puoi già testare il login nella pagina partecipanti su questo
+            dispositivo). Per rendere l'evento disponibile a tutti su GitHub Pages, aggiorna il file
+            <code>data/santa-data.json</code> nel repository.
+          </div>
+
+          <div class="btn-row" style="margin-bottom: 20px;">
+            <button type="button" id="download-json-btn" class="btn btn-primary">
+              ⬇️ Scarica santa-data.json
+            </button>
+            <button type="button" id="copy-json-btn" class="btn btn-secondary">
+              📋 Copia JSON negli Appunti
+            </button>
+            <label class="btn btn-secondary" style="cursor: pointer;">
+              📂 Importa santa-data.json
+              <input type="file" id="import-json-input" accept=".json,application/json" class="hidden" />
+            </label>
+          </div>
+
+          <hr class="divider" />
+
+          <h3 style="margin: 0 0 8px; font-size: 1.05rem;">
+            Pubblicazione diretta su GitHub (senza usare git da terminale)
+          </h3>
+          <p class="muted" style="margin-top: 0;">
+            Opzionale: inserisci un Fine-Grained Personal Access Token GitHub con permesso
+            <code>Contents: Read and write</code> sul tuo repository per aggiornare direttamente
+            <code>data/santa-data.json</code>. Il token non viene mai salvato nel file JSON.
+          </p>
+
+          <div id="github-publish-status" class="alert hidden"></div>
+
+          <form id="github-publish-form" class="form-grid">
+            <div class="form-grid form-grid--3">
+              <div class="field">
+                <label for="gh-repo">Repository (owner/repo)</label>
+                <input id="gh-repo" type="text" placeholder="es. Chris9811/SecretSanta" value="Chris9811/SecretSanta" required />
+              </div>
+              <div class="field">
+                <label for="gh-branch">Branch</label>
+                <input id="gh-branch" type="text" value="main" required />
+              </div>
+              <div class="field">
+                <label for="gh-path">Percorso File</label>
+                <input id="gh-path" type="text" value="data/santa-data.json" required />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="gh-token">GitHub Personal Access Token</label>
+              <input
+                id="gh-token"
+                type="password"
+                placeholder="github_pat_... (usato solo per questa sessione)"
+                required
+              />
+            </div>
+
+            <div>
+              <button type="submit" id="gh-publish-btn" class="btn btn-green">
+                🚀 Pubblica ora su GitHub
+              </button>
+            </div>
+          </form>
+
+          <hr class="divider" />
+
+          <div class="btn-row">
+            <button type="button" id="discard-local-btn" class="btn btn-secondary btn-sm">
+              ↩️ Scarta bozza locale e ricarica da GitHub Pages
+            </button>
+            <button type="button" id="reset-all-btn" class="btn btn-danger btn-sm">
+              ⚠️ Reset Completo Evento
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB: SETTINGS -->
+        <div id="tab-settings" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Dettagli Evento & Credenziali Admin</h2>
+              <p class="card-subtitle">
+                Personalizza le informazioni visibili ai partecipanti prima e dopo il login.
+              </p>
+            </div>
+          </div>
+
+          <form id="event-settings-form" class="form-grid">
+            <div class="form-grid form-grid--3">
+              <div class="field">
+                <label for="cfg-event-name">Nome Evento</label>
+                <input id="cfg-event-name" type="text" required />
+              </div>
+              <div class="field">
+                <label for="cfg-event-budget">Budget Consigliato</label>
+                <input id="cfg-event-budget" type="text" placeholder="es. 20€" />
+              </div>
+              <div class="field">
+                <label for="cfg-event-date">Data Scambio Regali</label>
+                <input id="cfg-event-date" type="date" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="cfg-event-notes">Note / Regole per i partecipanti</label>
+              <textarea
+                id="cfg-event-notes"
+                placeholder="es. Ci vediamo alla cena del 23 dicembre alle 20:30!"
+              ></textarea>
+            </div>
+
+            <div>
+              <button type="submit" class="btn btn-green">💾 Salva Dettagli Evento</button>
+            </div>
+          </form>
+
+          <hr class="divider" />
+
+          <h3 style="margin: 0 0 12px; font-size: 1.05rem;">Cambia Credenziali Amministratore</h3>
+          <form id="admin-creds-form" class="form-grid">
+            <div class="form-grid form-grid--2">
+              <div class="field">
+                <label for="cfg-admin-user">Nuovo Username Admin</label>
+                <input id="cfg-admin-user" type="text" required />
+              </div>
+              <div class="field">
+                <label for="cfg-admin-pwd">Nuova Password Admin</label>
+                <input
+                  id="cfg-admin-pwd"
+                  type="password"
+                  placeholder="Lascia vuoto per mantenere quella attuale"
+                />
+              </div>
+            </div>
+            <div>
+              <button type="submit" class="btn btn-secondary">🔑 Aggiorna Credenziali Admin</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./src/admin.js"></script>
+  </body>
+</html>

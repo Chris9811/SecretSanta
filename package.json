@@ -1,0 +1,10 @@
+{
+  "name": "secret-santa",
+  "version": "1.0.0",
+  "description": "App statica di Secret Santa per GitHub Pages con login utenti, esclusioni ed estrazione cifrata lato client.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "start": "node dev-server.mjs"
+  }
+}
