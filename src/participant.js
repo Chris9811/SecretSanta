@@ -1,15 +1,27 @@
-import { assertWebCryptoAvailable, openParticipantEnvelope } from "./crypto.js";
-import { loadActiveData } from "./storage.js";
+import {
+  assertWebCryptoAvailable,
+  buildSelfRegistrationBundle,
+  normalizeUsername,
+  openParticipantEnvelope,
+} from "./crypto.js";
+import { isValidGasUrl, registerParticipantOnGas } from "./gas.js";
+import { loadParticipantViewData } from "./storage.js";
 
 const REVEALED_STORAGE_PREFIX = "secret_santa_revealed_";
 
 const el = {
   eventTitle: document.getElementById("event-title"),
-  eventSubtitle: document.getElementById("event-subtitle"),
   loadingCard: document.getElementById("loading-card"),
   uninitializedCard: document.getElementById("uninitialized-card"),
-  loginCard: document.getElementById("login-card"),
-  participantCard: document.getElementById("participant-card"),
+  authCard: document.getElementById("auth-card"),
+  authCardTitle: document.getElementById("auth-card-title"),
+  authCardSubtitle: document.getElementById("auth-card-subtitle"),
+  authModeTabs: document.getElementById("auth-mode-tabs"),
+  modeLoginBtn: document.getElementById("mode-login-btn"),
+  modeRegisterBtn: document.getElementById("mode-register-btn"),
+  gasWarningBanner: document.getElementById("gas-warning-banner"),
+  panelLogin: document.getElementById("panel-login"),
+  panelRegister: document.getElementById("panel-register"),
   eventMetaLogin: document.getElementById("event-meta-login"),
   eventNotesLogin: document.getElementById("event-notes-login"),
   eventMetaUser: document.getElementById("event-meta-user"),
@@ -20,6 +32,17 @@ const el = {
   togglePasswordBtn: document.getElementById("toggle-password-btn"),
   loginSubmitBtn: document.getElementById("login-submit-btn"),
   loginError: document.getElementById("login-error"),
+  loginSuccess: document.getElementById("login-success"),
+  registerClosedBox: document.getElementById("register-closed-box"),
+  registerError: document.getElementById("register-error"),
+  registerForm: document.getElementById("register-form"),
+  regName: document.getElementById("reg-name"),
+  regUsername: document.getElementById("reg-username"),
+  regPassword: document.getElementById("reg-password"),
+  regPasswordConfirm: document.getElementById("reg-password-confirm"),
+  regHint: document.getElementById("reg-hint"),
+  regSubmitBtn: document.getElementById("reg-submit-btn"),
+  participantCard: document.getElementById("participant-card"),
   welcomeHeading: document.getElementById("welcome-heading"),
   welcomeSubtext: document.getElementById("welcome-subtext"),
   logoutBtn: document.getElementById("logout-btn"),
@@ -37,6 +60,16 @@ const el = {
 
 let activeDataset = null;
 let currentEnvelopePayload = null;
+
+function suggestUsername(name) {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, ".")
+    .replace(/^\.+|\.+$/g, "");
+}
 
 function formatDateItalian(dateStr) {
   if (!dateStr) return "";
@@ -74,12 +107,31 @@ function renderEventMetadata(event, metaContainer, notesContainer) {
 function showSection(section) {
   el.loadingCard.classList.add("hidden");
   el.uninitializedCard.classList.add("hidden");
-  el.loginCard.classList.add("hidden");
+  el.authCard.classList.add("hidden");
   el.participantCard.classList.add("hidden");
   section.classList.remove("hidden");
 }
 
-function showError(msg) {
+function switchAuthMode(mode) {
+  const isRegister = mode === "register";
+  el.modeLoginBtn.classList.toggle("is-active", !isRegister);
+  el.modeRegisterBtn.classList.toggle("is-active", isRegister);
+  el.panelLogin.classList.toggle("hidden", isRegister);
+  el.panelRegister.classList.toggle("hidden", !isRegister);
+
+  if (isRegister) {
+    const canRegister =
+      activeDataset &&
+      isValidGasUrl(activeDataset.gasUrl) &&
+      activeDataset.registrationOpen !== false &&
+      !activeDataset.drawCompleted;
+    el.registerClosedBox.classList.toggle("hidden", canRegister);
+    el.registerForm.classList.toggle("hidden", !canRegister);
+  }
+}
+
+function showLoginError(msg) {
+  el.loginSuccess.classList.add("hidden");
   if (!msg) {
     el.loginError.classList.add("hidden");
     el.loginError.textContent = "";
@@ -87,6 +139,16 @@ function showError(msg) {
   }
   el.loginError.textContent = msg;
   el.loginError.classList.remove("hidden");
+}
+
+function showRegisterError(msg) {
+  if (!msg) {
+    el.registerError.classList.add("hidden");
+    el.registerError.textContent = "";
+    return;
+  }
+  el.registerError.textContent = msg;
+  el.registerError.classList.remove("hidden");
 }
 
 function getRevealKey(payload) {
@@ -181,7 +243,7 @@ function openParticipantDashboard(payload) {
       renderClosedGift();
     }
   } else {
-    el.welcomeSubtext.textContent = "Sei registrato correttamente all'evento.";
+    el.welcomeSubtext.textContent = "Sei iscritto correttamente all'evento.";
     el.waitingBox.classList.remove("hidden");
     el.giftStage.classList.add("hidden");
   }
@@ -193,13 +255,13 @@ async function init() {
   try {
     assertWebCryptoAvailable();
   } catch (err) {
-    showSection(el.loginCard);
-    showError(err.message);
+    showSection(el.authCard);
+    showLoginError(err.message);
     el.loginSubmitBtn.disabled = true;
     return;
   }
 
-  const loaded = await loadActiveData();
+  const loaded = await loadParticipantViewData();
   activeDataset = loaded.data;
 
   const eventName = activeDataset?.event?.name || "Secret Santa";
@@ -212,17 +274,99 @@ async function init() {
   }
 
   renderEventMetadata(activeDataset.event, el.eventMetaLogin, el.eventNotesLogin);
-  showSection(el.loginCard);
+
+  const hasGas = isValidGasUrl(activeDataset.gasUrl);
+  if (hasGas) {
+    el.authModeTabs.classList.remove("hidden");
+    const registrationOpen =
+      activeDataset.registrationOpen !== false && !activeDataset.drawCompleted;
+    // Default to Register tab if registrations are open and draw hasn't happened yet
+    switchAuthMode(registrationOpen ? "register" : "login");
+    if (activeDataset.gasError) {
+      el.gasWarningBanner.textContent = `⚠️ Connessione live temporaneamente non raggiungibile (${activeDataset.gasError}).`;
+      el.gasWarningBanner.classList.remove("hidden");
+    }
+  } else {
+    el.authModeTabs.classList.add("hidden");
+    switchAuthMode("login");
+  }
+
+  showSection(el.authCard);
 }
+
+el.modeLoginBtn.addEventListener("click", () => switchAuthMode("login"));
+el.modeRegisterBtn.addEventListener("click", () => switchAuthMode("register"));
 
 el.togglePasswordBtn.addEventListener("click", () => {
   const isPwd = el.loginPassword.type === "password";
   el.loginPassword.type = isPwd ? "text" : "password";
 });
 
+el.regName.addEventListener("input", () => {
+  if (!el.regUsername.dataset.touched) {
+    el.regUsername.value = suggestUsername(el.regName.value);
+  }
+});
+
+el.regUsername.addEventListener("input", () => {
+  el.regUsername.dataset.touched = el.regUsername.value ? "1" : "";
+});
+
+el.registerForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showRegisterError("");
+
+  const displayName = el.regName.value.trim();
+  const username = normalizeUsername(el.regUsername.value);
+  const password = el.regPassword.value;
+  const confirmPwd = el.regPasswordConfirm.value;
+  const wishlistHint = el.regHint.value.trim();
+
+  if (!displayName || !username || !password) {
+    showRegisterError("Compila nome, username e password.");
+    return;
+  }
+  if (password !== confirmPwd) {
+    showRegisterError("Le due password non coincidono.");
+    return;
+  }
+
+  el.regSubmitBtn.disabled = true;
+  el.regSubmitBtn.textContent = "Creazione chiavi e invio…";
+  try {
+    const bundle = await buildSelfRegistrationBundle({
+      displayName,
+      username,
+      password,
+      wishlistHint,
+      globalSalt: activeDataset.globalSalt,
+    });
+
+    await registerParticipantOnGas(activeDataset.gasUrl, bundle);
+
+    // Keep waiting envelope locally in memory so immediate login test works without reload
+    activeDataset.pendingEnvelopes = [
+      ...(activeDataset.pendingEnvelopes || []),
+      bundle.waitingEnvelope,
+    ];
+
+    el.registerForm.reset();
+    delete el.regUsername.dataset.touched;
+    el.loginUsername.value = username;
+    switchAuthMode("login");
+    el.loginSuccess.innerHTML = `✅ Registrazione completata per <strong>${displayName}</strong> (username: <code>${username}</code>)! Puoi già accedere ora o tornare dopo l'estrazione.`;
+    el.loginSuccess.classList.remove("hidden");
+  } catch (err) {
+    showRegisterError(err.message || "Errore durante la registrazione.");
+  } finally {
+    el.regSubmitBtn.disabled = false;
+    el.regSubmitBtn.textContent = "📝 Registrati al Secret Santa";
+  }
+});
+
 el.loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  showError("");
+  showLoginError("");
   const username = el.loginUsername.value;
   const password = el.loginPassword.value;
 
@@ -233,7 +377,7 @@ el.loginForm.addEventListener("submit", async (e) => {
     el.loginPassword.value = "";
     openParticipantDashboard(payload);
   } catch (err) {
-    showError(err.message || "Errore durante l'accesso.");
+    showLoginError(err.message || "Errore durante l'accesso.");
   } finally {
     el.loginSubmitBtn.disabled = false;
     el.loginSubmitBtn.textContent = "Accedi";
@@ -252,8 +396,8 @@ el.hideGiftBtn.addEventListener("click", () => {
 el.logoutBtn.addEventListener("click", () => {
   currentEnvelopePayload = null;
   el.loginForm.reset();
-  showError("");
-  showSection(el.loginCard);
+  showLoginError("");
+  showSection(el.authCard);
 });
 
 init();

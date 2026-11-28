@@ -8,9 +8,19 @@ import {
 } from "./crypto.js";
 import { checkDrawFeasibility, solveSecretSanta, validateAssignment } from "./draw.js";
 import {
+  deleteRegistrationOnGas,
+  fetchGasRegistrations,
+  generateGasCodeSnippet,
+  isValidGasUrl,
+  normalizeGasUrl,
+  pingGas,
+  publishStateToGas,
+} from "./gas.js";
+import {
   buildPublicDataFromAdminState,
   clearLocalOverrideData,
   downloadJsonFile,
+  extractPublicStateForGas,
   loadActiveData,
   loadSavedGitHubConfig,
   publishToGitHub,
@@ -39,22 +49,27 @@ const el = {
   adminDashboard: document.getElementById("admin-dashboard"),
   syncStatusText: document.getElementById("sync-status-text"),
   syncStatusDetail: document.getElementById("sync-status-detail"),
+  quickSyncGasBtn: document.getElementById("quick-sync-gas-btn"),
   quickDownloadBtn: document.getElementById("quick-download-btn"),
   tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
   tabPanels: {
     participants: document.getElementById("tab-participants"),
     exclusions: document.getElementById("tab-exclusions"),
     draw: document.getElementById("tab-draw"),
+    registration: document.getElementById("tab-registration"),
     publish: document.getElementById("tab-publish"),
     settings: document.getElementById("tab-settings"),
   },
   countParticipants: document.getElementById("count-participants"),
   countExclusions: document.getElementById("count-exclusions"),
+  syncGasBtn: document.getElementById("sync-gas-btn"),
+  gasNotConfiguredHint: document.getElementById("gas-not-configured-hint"),
   participantFormError: document.getElementById("participant-form-error"),
   participantForm: document.getElementById("participant-form"),
   pEditId: document.getElementById("p-edit-id"),
   pName: document.getElementById("p-name"),
   pUsername: document.getElementById("p-username"),
+  pPasswordField: document.getElementById("p-password-field"),
   pPassword: document.getElementById("p-password"),
   pGenPwdBtn: document.getElementById("p-gen-pwd-btn"),
   pHint: document.getElementById("p-hint"),
@@ -73,13 +88,26 @@ const el = {
   exclusionMatrixWrap: document.getElementById("exclusion-matrix-wrap"),
   drawFeasibilityAlert: document.getElementById("draw-feasibility-alert"),
   avoidMutualPairs: document.getElementById("avoid-mutual-pairs"),
+  closeRegOnDrawWrap: document.getElementById("close-reg-on-draw-wrap"),
+  closeRegOnDraw: document.getElementById("close-reg-on-draw"),
   runDrawBtn: document.getElementById("run-draw-btn"),
+  drawPublishGasBtn: document.getElementById("draw-publish-gas-btn"),
   clearDrawBtn: document.getElementById("clear-draw-btn"),
   drawStatusBox: document.getElementById("draw-status-box"),
   spoilerSection: document.getElementById("spoiler-section"),
   toggleSpoilersBtn: document.getElementById("toggle-spoilers-btn"),
   spoilersTableWrap: document.getElementById("spoilers-table-wrap"),
   spoilersTbody: document.getElementById("spoilers-tbody"),
+  cfgRegistrationOpen: document.getElementById("cfg-registration-open"),
+  copyGasCodeBtn: document.getElementById("copy-gas-code-btn"),
+  gasCodePreview: document.getElementById("gas-code-preview"),
+  gasTestStatus: document.getElementById("gas-test-status"),
+  gasConfigForm: document.getElementById("gas-config-form"),
+  cfgGasUrl: document.getElementById("cfg-gas-url"),
+  saveGasBtn: document.getElementById("save-gas-btn"),
+  publishGasNowBtn: document.getElementById("publish-gas-now-btn"),
+  liveGasPublishBox: document.getElementById("live-gas-publish-box"),
+  publishLiveGasBtn: document.getElementById("publish-live-gas-btn"),
   downloadJsonBtn: document.getElementById("download-json-btn"),
   copyJsonBtn: document.getElementById("copy-json-btn"),
   importJsonInput: document.getElementById("import-json-input"),
@@ -106,9 +134,13 @@ const el = {
 let loadedInfo = null;
 let publicDataset = null;
 let sessionAdminPassword = null;
-let adminState = null; // { adminUsername, event, participants, exclusions, assignments, avoidMutualPairs, drawTimestamp }
+let adminState = null;
 let spoilersVisible = false;
 let toastTimer = null;
+
+function generateGasAdminKey() {
+  return generateSalt(24).replace(/[^a-zA-Z0-9]/g, "").slice(0, 28);
+}
 
 function showToast(msg) {
   el.toast.textContent = msg;
@@ -116,7 +148,7 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.toast.classList.add("hidden");
-  }, 3200);
+  }, 3400);
 }
 
 function showMainView(view) {
@@ -157,6 +189,9 @@ function createDemoState() {
   ];
   return {
     adminUsername: "admin",
+    gasUrl: "",
+    gasAdminKey: generateGasAdminKey(),
+    registrationOpen: true,
     event: {
       name: "Secret Santa Demo 2026",
       budget: "20€",
@@ -165,8 +200,8 @@ function createDemoState() {
     },
     participants: p,
     exclusions: [
-      { fromId: p[0].id, toId: p[1].id, bidirectional: true }, // Mario <-> Giulia
-      { fromId: p[2].id, toId: p[3].id, bidirectional: true }, // Luca <-> Anna
+      { fromId: p[0].id, toId: p[1].id, bidirectional: true },
+      { fromId: p[2].id, toId: p[3].id, bidirectional: true },
     ],
     assignments: null,
     avoidMutualPairs: false,
@@ -179,6 +214,9 @@ async function persistAdminState(reason = "Modifiche salvate nella bozza locale"
     adminUsername: adminState.adminUsername,
     adminPassword: sessionAdminPassword,
     globalSalt: publicDataset?.globalSalt || generateSalt(16),
+    gasUrl: adminState.gasUrl,
+    gasAdminKey: adminState.gasAdminKey,
+    registrationOpen: adminState.registrationOpen,
     event: adminState.event,
     participants: adminState.participants,
     exclusions: adminState.exclusions,
@@ -189,7 +227,66 @@ async function persistAdminState(reason = "Modifiche salvate nella bozza locale"
   saveLocalOverrideData(publicDataset);
   loadedInfo = await loadActiveData();
   renderAll();
-  showToast(reason);
+  if (reason) showToast(reason);
+}
+
+async function publishLiveToGasWithFeedback() {
+  if (!isValidGasUrl(adminState.gasUrl)) {
+    throw new Error("Configura prima un URL Google Apps Script valido.");
+  }
+  await publishStateToGas(adminState.gasUrl, adminState.gasAdminKey, {
+    publicState: extractPublicStateForGas(publicDataset),
+    registrationOpen: Boolean(adminState.registrationOpen),
+  });
+}
+
+async function syncRegistrationsFromGas({ silentIfEmpty = false } = {}) {
+  if (!isValidGasUrl(adminState.gasUrl)) {
+    showToast("Configura prima l'URL Google Apps Script.");
+    return;
+  }
+
+  const res = await fetchGasRegistrations(adminState.gasUrl, adminState.gasAdminKey);
+  const remoteRegs = Array.isArray(res.registrations) ? res.registrations : [];
+  const existingByUsername = new Map(
+    adminState.participants.map((p) => [normalizeUsername(p.username), p])
+  );
+
+  let added = 0;
+  let updated = 0;
+
+  for (const reg of remoteRegs) {
+    const uname = normalizeUsername(reg.username);
+    if (!uname) continue;
+    const existing = existingByUsername.get(uname);
+
+    if (!existing) {
+      adminState.participants.push({
+        id: reg.id || generateId("reg"),
+        displayName: reg.displayName,
+        username: uname,
+        password: "",
+        wishlistHint: reg.wishlistHint || "",
+        selfRegistered: true,
+        publicKeyJwk: reg.publicKeyJwk,
+        encryptedPrivateKey: reg.encryptedPrivateKey,
+      });
+      added++;
+    } else if (existing.selfRegistered && !existing.publicKeyJwk && reg.publicKeyJwk) {
+      existing.publicKeyJwk = reg.publicKeyJwk;
+      existing.encryptedPrivateKey = reg.encryptedPrivateKey;
+      updated++;
+    }
+  }
+
+  if (added > 0) {
+    invalidateDrawIfStale();
+    await persistAdminState(`Importati ${added} nuovi iscritti da Google!`);
+  } else if (updated > 0) {
+    await persistAdminState(`Aggiornati ${updated} partecipanti.`);
+  } else if (!silentIfEmpty) {
+    showToast(`Nessun nuovo iscritto (totale su Google: ${remoteRegs.length}).`);
+  }
 }
 
 function invalidateDrawIfStale() {
@@ -220,10 +317,19 @@ function isPairBlocked(fromId, toId) {
 
 function renderSyncStatus() {
   el.adminHeaderTitle.textContent = adminState.event.name || "Secret Santa";
+  const hasGas = isValidGasUrl(adminState.gasUrl);
+  el.quickSyncGasBtn.classList.toggle("hidden", !hasGas);
+  el.syncGasBtn.classList.toggle("hidden", !hasGas);
+  el.gasNotConfiguredHint.classList.toggle("hidden", hasGas);
+  el.liveGasPublishBox.classList.toggle("hidden", !hasGas);
+  el.closeRegOnDrawWrap.classList.toggle("hidden", !hasGas);
+  el.drawPublishGasBtn.classList.toggle("hidden", !hasGas || !adminState.assignments);
+
   if (loadedInfo?.source === "local" && loadedInfo.hasUnsyncedChanges) {
     el.syncStatusText.textContent = "⚠️ Bozza locale con modifiche non ancora pubblicate";
-    el.syncStatusDetail.textContent =
-      "Esporta santa-data.json o usa 'Pubblica su GitHub' per condividerle con tutti.";
+    el.syncStatusDetail.textContent = hasGas
+      ? "Clicca 'Pubblica Stato Live su Google' oppure aggiorna santa-data.json su GitHub."
+      : "Esporta santa-data.json o usa 'Pubblica su GitHub' per condividerle con tutti.";
   } else if (loadedInfo?.source === "local") {
     el.syncStatusText.textContent = "✅ Dati salvati localmente e allineati";
     el.syncStatusDetail.textContent = "";
@@ -243,7 +349,8 @@ function renderParticipants() {
     const td = document.createElement("td");
     td.colSpan = 5;
     td.className = "muted";
-    td.textContent = "Nessun partecipante inserito. Aggiungi almeno 2 persone.";
+    td.textContent =
+      "Nessun partecipante ancora. Sincronizza gli iscritti da Google o aggiungili qui sopra.";
     tr.appendChild(td);
     el.participantsTbody.appendChild(tr);
     return;
@@ -253,8 +360,18 @@ function renderParticipants() {
     const tr = document.createElement("tr");
 
     const tdName = document.createElement("td");
-    tdName.innerHTML = `<strong></strong>`;
-    tdName.querySelector("strong").textContent = p.displayName;
+    const strong = document.createElement("strong");
+    strong.textContent = p.displayName;
+    tdName.appendChild(strong);
+    if (p.selfRegistered) {
+      const badge = document.createElement("span");
+      badge.className = "meta-badge";
+      badge.style.marginLeft = "8px";
+      badge.style.padding = "2px 8px";
+      badge.style.fontSize = "0.74rem";
+      badge.textContent = "Autoregistrato";
+      tdName.appendChild(badge);
+    }
 
     const tdUser = document.createElement("td");
     const userCode = document.createElement("span");
@@ -263,10 +380,17 @@ function renderParticipants() {
     tdUser.appendChild(userCode);
 
     const tdPwd = document.createElement("td");
-    const pwdCode = document.createElement("span");
-    pwdCode.className = "code-chip";
-    pwdCode.textContent = p.password;
-    tdPwd.appendChild(pwdCode);
+    if (p.selfRegistered || p.publicKeyJwk) {
+      const priv = document.createElement("span");
+      priv.className = "muted";
+      priv.textContent = "🔐 Password privata dell'utente";
+      tdPwd.appendChild(priv);
+    } else {
+      const pwdCode = document.createElement("span");
+      pwdCode.className = "code-chip";
+      pwdCode.textContent = p.password;
+      tdPwd.appendChild(pwdCode);
+    }
 
     const tdHint = document.createElement("td");
     tdHint.className = "muted";
@@ -276,17 +400,20 @@ function renderParticipants() {
     const row = document.createElement("div");
     row.className = "btn-row";
 
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn btn-secondary btn-sm";
-    copyBtn.textContent = "📋";
-    copyBtn.title = "Copia credenziali";
-    copyBtn.addEventListener("click", async () => {
-      const link = new URL("./index.html", window.location.href).href;
-      const text = `🎁 ${adminState.event.name}\nLink: ${link}\nUsername: ${p.username}\nPassword: ${p.password}`;
-      await navigator.clipboard.writeText(text);
-      showToast(`Credenziali di ${p.displayName} copiate!`);
-    });
+    if (!p.selfRegistered && p.password) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-secondary btn-sm";
+      copyBtn.textContent = "📋";
+      copyBtn.title = "Copia credenziali";
+      copyBtn.addEventListener("click", async () => {
+        const link = new URL("./index.html", window.location.href).href;
+        const text = `🎁 ${adminState.event.name}\nLink: ${link}\nUsername: ${p.username}\nPassword: ${p.password}`;
+        await navigator.clipboard.writeText(text);
+        showToast(`Credenziali di ${p.displayName} copiate!`);
+      });
+      row.appendChild(copyBtn);
+    }
 
     const editBtn = document.createElement("button");
     editBtn.type = "button";
@@ -300,9 +427,9 @@ function renderParticipants() {
     delBtn.className = "btn btn-danger btn-sm";
     delBtn.textContent = "🗑️";
     delBtn.title = "Elimina";
-    delBtn.addEventListener("click", () => deleteParticipant(p.id));
+    delBtn.addEventListener("click", () => deleteParticipant(p));
 
-    row.append(copyBtn, editBtn, delBtn);
+    row.append(editBtn, delBtn);
     tdActions.appendChild(row);
     tr.append(tdName, tdUser, tdPwd, tdHint, tdActions);
     el.participantsTbody.appendChild(tr);
@@ -314,7 +441,6 @@ function renderExclusions() {
   const exclusions = adminState.exclusions;
   el.countExclusions.textContent = String(exclusions.length);
 
-  // Populate dropdowns
   el.exFrom.innerHTML = "";
   el.exTo.innerHTML = "";
   for (const p of participants) {
@@ -332,12 +458,12 @@ function renderExclusions() {
     el.exTo.selectedIndex = 1;
   }
 
-  // Active chips
   el.exclusionsList.innerHTML = "";
   if (exclusions.length === 0) {
     const empty = document.createElement("span");
     empty.className = "muted";
-    empty.textContent = "Nessuna esclusione impostata (chiunque può pescare chiunque tranne se stesso).";
+    empty.textContent =
+      "Nessuna esclusione impostata (chiunque può pescare chiunque tranne se stesso).";
     el.exclusionsList.appendChild(empty);
   } else {
     exclusions.forEach((ex, index) => {
@@ -363,7 +489,6 @@ function renderExclusions() {
     });
   }
 
-  // Exclusion matrix
   el.exclusionMatrixWrap.innerHTML = "";
   if (participants.length < 2) {
     el.exclusionMatrixWrap.innerHTML = `<p class="muted" style="padding: 12px;">Aggiungi almeno 2 partecipanti per visualizzare la matrice.</p>`;
@@ -423,7 +548,6 @@ function renderExclusions() {
     el.exclusionMatrixWrap.appendChild(table);
   }
 
-  // Feasibility diagnostics
   const check = checkDrawFeasibility(participants, exclusions, {
     avoidMutualPairs: adminState.avoidMutualPairs,
   });
@@ -440,7 +564,6 @@ async function toggleDirectExclusion(fromId, toId) {
     return;
   }
 
-  // Remove direct rule or split bidirectional rule so only the opposite direction remains
   const updated = [];
   for (const ex of adminState.exclusions) {
     if (ex.fromId === fromId && ex.toId === toId) {
@@ -475,6 +598,10 @@ function renderDrawTab() {
   el.clearDrawBtn.classList.toggle("hidden", !hasDraw);
   el.drawStatusBox.classList.toggle("hidden", !hasDraw);
   el.spoilerSection.classList.toggle("hidden", !hasDraw);
+  el.drawPublishGasBtn.classList.toggle(
+    "hidden",
+    !hasDraw || !isValidGasUrl(adminState.gasUrl)
+  );
 
   if (hasDraw) {
     const dt = adminState.drawTimestamp
@@ -482,7 +609,11 @@ function renderDrawTab() {
       : "";
     el.drawStatusBox.innerHTML = `<strong>✅ Estrazione completata!</strong> ${
       dt ? `Eseguita il ${dt}. ` : ""
-    }Tutte le buste cifrate sono pronte. Ricorda di pubblicare o esportare <code>santa-data.json</code>.`;
+    }${
+      isValidGasUrl(adminState.gasUrl)
+        ? "Clicca <strong>☁️ Pubblica Estrazione su Google</strong> per renderla subito visibile ai partecipanti."
+        : "Ricorda di pubblicare o esportare <code>santa-data.json</code>."
+    }`;
 
     el.spoilersTableWrap.classList.toggle("hidden", !spoilersVisible);
     el.toggleSpoilersBtn.textContent = spoilersVisible
@@ -505,6 +636,15 @@ function renderDrawTab() {
   }
 }
 
+function renderRegistrationTab() {
+  if (!adminState.gasAdminKey) {
+    adminState.gasAdminKey = generateGasAdminKey();
+  }
+  el.cfgRegistrationOpen.checked = adminState.registrationOpen !== false;
+  el.cfgGasUrl.value = adminState.gasUrl || "";
+  el.gasCodePreview.textContent = generateGasCodeSnippet(adminState.gasAdminKey);
+}
+
 function renderSettingsTab() {
   el.cfgEventName.value = adminState.event.name || "";
   el.cfgEventBudget.value = adminState.event.budget || "";
@@ -519,6 +659,7 @@ function renderAll() {
   renderParticipants();
   renderExclusions();
   renderDrawTab();
+  renderRegistrationTab();
   renderSettingsTab();
 }
 
@@ -526,8 +667,16 @@ function startEditParticipant(p) {
   el.pEditId.value = p.id;
   el.pName.value = p.displayName;
   el.pUsername.value = p.username;
-  el.pPassword.value = p.password;
   el.pHint.value = p.wishlistHint || "";
+  if (p.selfRegistered || p.publicKeyJwk) {
+    el.pPasswordField.classList.add("hidden");
+    el.pPassword.value = "";
+    el.pUsername.readOnly = true;
+  } else {
+    el.pPasswordField.classList.remove("hidden");
+    el.pPassword.value = p.password;
+    el.pUsername.readOnly = false;
+  }
   el.pSubmitBtn.textContent = "💾 Salva Modifica";
   el.pCancelEditBtn.classList.remove("hidden");
   el.pName.focus();
@@ -536,36 +685,57 @@ function startEditParticipant(p) {
 function resetParticipantForm() {
   el.pEditId.value = "";
   el.participantForm.reset();
+  el.pPasswordField.classList.remove("hidden");
+  el.pUsername.readOnly = false;
   el.pPassword.value = generateReadablePassword();
   el.pSubmitBtn.textContent = "➕ Aggiungi Partecipante";
   el.pCancelEditBtn.classList.add("hidden");
   el.participantFormError.classList.add("hidden");
 }
 
-async function deleteParticipant(id) {
-  const name = getParticipantName(id);
-  if (!confirm(`Vuoi rimuovere ${name} dai partecipanti?`)) return;
-  adminState.participants = adminState.participants.filter((p) => p.id !== id);
+async function deleteParticipant(p) {
+  if (!confirm(`Vuoi rimuovere ${p.displayName} dai partecipanti?`)) return;
+
+  if (p.selfRegistered && isValidGasUrl(adminState.gasUrl)) {
+    try {
+      await deleteRegistrationOnGas(adminState.gasUrl, adminState.gasAdminKey, {
+        id: p.id,
+        username: p.username,
+      });
+    } catch (err) {
+      showToast(`Nota: rimosso localmente, ma non da Google (${err.message})`);
+    }
+  }
+
+  adminState.participants = adminState.participants.filter((item) => item.id !== p.id);
   adminState.exclusions = adminState.exclusions.filter(
-    (ex) => ex.fromId !== id && ex.toId !== id
+    (ex) => ex.fromId !== p.id && ex.toId !== p.id
   );
   if (adminState.assignments) {
     adminState.assignments = null;
     adminState.drawTimestamp = null;
     spoilersVisible = false;
   }
-  await persistAdminState(`${name} rimosso`);
+  await persistAdminState(`${p.displayName} rimosso`);
 }
 
-function enterDashboard() {
+async function enterDashboard() {
   el.adminLogoutBtn.classList.remove("hidden");
   const ghCfg = loadSavedGitHubConfig();
-  el.ghRepo.value = ghCfg.ownerRepo || "";
+  el.ghRepo.value = ghCfg.ownerRepo || "Chris9811/SecretSanta";
   el.ghBranch.value = ghCfg.branch || "main";
   el.ghPath.value = ghCfg.filePath || "data/santa-data.json";
   resetParticipantForm();
   renderAll();
   showMainView(el.adminDashboard);
+
+  if (isValidGasUrl(adminState.gasUrl)) {
+    try {
+      await syncRegistrationsFromGas({ silentIfEmpty: true });
+    } catch {
+      // Non-blocking on initial open
+    }
+  }
 }
 
 async function init() {
@@ -610,6 +780,9 @@ el.setupForm.addEventListener("submit", async (e) => {
   sessionAdminPassword = password;
   adminState = {
     adminUsername: username,
+    gasUrl: "",
+    gasAdminKey: generateGasAdminKey(),
+    registrationOpen: true,
     event: { name: eventName, budget: "", date: "", notes: "" },
     participants: [],
     exclusions: [],
@@ -618,7 +791,7 @@ el.setupForm.addEventListener("submit", async (e) => {
     drawTimestamp: null,
   };
   await persistAdminState("Evento creato!");
-  enterDashboard();
+  await enterDashboard();
 });
 
 el.loadDemoBtn.addEventListener("click", async () => {
@@ -627,7 +800,7 @@ el.loadDemoBtn.addEventListener("click", async () => {
   sessionAdminPassword = pwd;
   adminState = createDemoState();
   await persistAdminState("Evento demo caricato!");
-  enterDashboard();
+  await enterDashboard();
 });
 
 el.setupImportFile.addEventListener("change", async (e) => {
@@ -661,6 +834,10 @@ el.adminLoginForm.addEventListener("submit", async (e) => {
     const unlocked = await openAdminVault(publicDataset.adminVault, username, password);
     adminState = {
       adminUsername: unlocked.adminUsername || normalizeUsername(username),
+      gasUrl: unlocked.gasUrl || publicDataset.gasUrl || "",
+      gasAdminKey: unlocked.gasAdminKey || generateGasAdminKey(),
+      registrationOpen:
+        typeof unlocked.registrationOpen === "boolean" ? unlocked.registrationOpen : true,
       event: unlocked.event || { name: "Secret Santa", budget: "", date: "", notes: "" },
       participants: Array.isArray(unlocked.participants) ? unlocked.participants : [],
       exclusions: Array.isArray(unlocked.exclusions) ? unlocked.exclusions : [],
@@ -670,7 +847,7 @@ el.adminLoginForm.addEventListener("submit", async (e) => {
     };
     sessionAdminPassword = password;
     el.adminLoginPassword.value = "";
-    enterDashboard();
+    await enterDashboard();
   } catch (err) {
     el.adminLoginError.textContent = err.message;
     el.adminLoginError.classList.remove("hidden");
@@ -687,6 +864,23 @@ el.adminLogoutBtn.addEventListener("click", () => {
   el.adminLogoutBtn.classList.add("hidden");
   showMainView(el.adminLoginCard);
 });
+
+async function handleSyncClick(btn) {
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Sincronizzazione…";
+  try {
+    await syncRegistrationsFromGas();
+  } catch (err) {
+    showToast(`Errore sincronizzazione: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+}
+
+el.syncGasBtn.addEventListener("click", () => handleSyncClick(el.syncGasBtn));
+el.quickSyncGasBtn.addEventListener("click", () => handleSyncClick(el.quickSyncGasBtn));
 
 el.pName.addEventListener("input", () => {
   if (!el.pEditId.value && !el.pUsername.dataset.touched) {
@@ -717,8 +911,11 @@ el.participantForm.addEventListener("submit", async (e) => {
   const password = el.pPassword.value.trim();
   const wishlistHint = el.pHint.value.trim();
 
-  if (!displayName || !username || !password) {
-    el.participantFormError.textContent = "Nome, username e password sono obbligatori.";
+  const target = editId ? adminState.participants.find((p) => p.id === editId) : null;
+  const isSelfRegEdit = Boolean(target?.selfRegistered || target?.publicKeyJwk);
+
+  if (!displayName || !username || (!isSelfRegEdit && !password)) {
+    el.participantFormError.textContent = "Compila tutti i campi obbligatori.";
     el.participantFormError.classList.remove("hidden");
     return;
   }
@@ -732,14 +929,13 @@ el.participantForm.addEventListener("submit", async (e) => {
     return;
   }
 
-  if (editId) {
-    const target = adminState.participants.find((p) => p.id === editId);
-    if (target) {
-      target.displayName = displayName;
+  if (target) {
+    target.displayName = displayName;
+    if (!isSelfRegEdit) {
       target.username = username;
       target.password = password;
-      target.wishlistHint = wishlistHint;
     }
+    target.wishlistHint = wishlistHint;
     delete el.pUsername.dataset.touched;
     resetParticipantForm();
     await persistAdminState("Partecipante aggiornato");
@@ -750,8 +946,8 @@ el.participantForm.addEventListener("submit", async (e) => {
       username,
       password,
       wishlistHint,
+      selfRegistered: false,
     });
-    // New participant invalidates any old draw
     adminState.assignments = null;
     adminState.drawTimestamp = null;
     spoilersVisible = false;
@@ -762,19 +958,28 @@ el.participantForm.addEventListener("submit", async (e) => {
 });
 
 el.copyAllInvitesBtn.addEventListener("click", async () => {
-  if (adminState.participants.length === 0) {
-    showToast("Nessun partecipante da copiare.");
+  const link = new URL("./index.html", window.location.href).href;
+  const manualUsers = adminState.participants.filter((p) => !p.selfRegistered && p.password);
+
+  if (manualUsers.length === 0 && isValidGasUrl(adminState.gasUrl)) {
+    await navigator.clipboard.writeText(
+      `🎁 ${adminState.event.name}\nRegistrati da solo qui: ${link}`
+    );
+    showToast("Link di registrazione copiato negli appunti!");
     return;
   }
-  const link = new URL("./index.html", window.location.href).href;
-  const lines = adminState.participants.map(
+
+  if (manualUsers.length === 0) {
+    showToast("Nessun partecipante con password manuale da copiare.");
+    return;
+  }
+
+  const lines = manualUsers.map(
     (p) =>
       `👤 ${p.displayName}\n   Link: ${link}\n   Username: ${p.username}\n   Password: ${p.password}`
   );
-  await navigator.clipboard.writeText(
-    `🎁 ${adminState.event.name}\n\n${lines.join("\n\n")}`
-  );
-  showToast("Tutti i messaggi di invito copiati negli appunti!");
+  await navigator.clipboard.writeText(`🎁 ${adminState.event.name}\n\n${lines.join("\n\n")}`);
+  showToast("Messaggi di invito copiati negli appunti!");
 });
 
 el.bulkImportBtn.addEventListener("click", async () => {
@@ -804,6 +1009,7 @@ el.bulkImportBtn.addEventListener("click", async () => {
       username,
       password,
       wishlistHint,
+      selfRegistered: false,
     });
     added++;
   }
@@ -871,6 +1077,9 @@ el.runDrawBtn.addEventListener("click", async () => {
 
   adminState.assignments = solution;
   adminState.drawTimestamp = new Date().toISOString();
+  if (isValidGasUrl(adminState.gasUrl) && el.closeRegOnDraw.checked) {
+    adminState.registrationOpen = false;
+  }
   spoilersVisible = false;
   await persistAdminState("🎉 Estrazione casuale completata!");
 });
@@ -887,6 +1096,78 @@ el.toggleSpoilersBtn.addEventListener("click", () => {
   spoilersVisible = !spoilersVisible;
   renderDrawTab();
 });
+
+el.copyGasCodeBtn.addEventListener("click", async () => {
+  await navigator.clipboard.writeText(generateGasCodeSnippet(adminState.gasAdminKey));
+  showToast("Codice Google Apps Script copiato!");
+});
+
+el.cfgRegistrationOpen.addEventListener("change", async () => {
+  adminState.registrationOpen = el.cfgRegistrationOpen.checked;
+  await persistAdminState(
+    adminState.registrationOpen ? "Registrazioni impostate su Aperte" : "Registrazioni Chiuse"
+  );
+});
+
+el.gasConfigForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  el.gasTestStatus.classList.add("hidden");
+  const url = normalizeGasUrl(el.cfgGasUrl.value);
+
+  if (!url) {
+    adminState.gasUrl = "";
+    await persistAdminState("Collegamento Google rimosso");
+    return;
+  }
+
+  if (!isValidGasUrl(url)) {
+    el.gasTestStatus.className = "alert alert-error";
+    el.gasTestStatus.textContent =
+      "URL non valido. Deve terminare con /exec (es. https://script.google.com/macros/s/.../exec).";
+    el.gasTestStatus.classList.remove("hidden");
+    return;
+  }
+
+  el.saveGasBtn.disabled = true;
+  el.saveGasBtn.textContent = "Verifica connessione…";
+  try {
+    await pingGas(url);
+    adminState.gasUrl = url;
+    await persistAdminState("");
+    await publishLiveToGasWithFeedback();
+
+    el.gasTestStatus.className = "alert alert-success";
+    el.gasTestStatus.innerHTML =
+      "✅ Connessione riuscita e stato iniziale inviato a Google! Ora pubblica una volta <code>data/santa-data.json</code> su GitHub (scheda <strong>🚀 Pubblica</strong>) per attivare le registrazioni sul sito.";
+    el.gasTestStatus.classList.remove("hidden");
+  } catch (err) {
+    el.gasTestStatus.className = "alert alert-error";
+    el.gasTestStatus.textContent = `❌ Impossibile raggiungere Google Apps Script: ${err.message}`;
+    el.gasTestStatus.classList.remove("hidden");
+  } finally {
+    el.saveGasBtn.disabled = false;
+    el.saveGasBtn.textContent = "🔌 Testa e Salva URL Google Script";
+  }
+});
+
+async function handlePublishGasButton(btn) {
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Invio a Google…";
+  try {
+    await publishLiveToGasWithFeedback();
+    showToast("✅ Stato pubblicato live su Google Apps Script!");
+  } catch (err) {
+    showToast(`❌ ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+}
+
+el.publishGasNowBtn.addEventListener("click", () => handlePublishGasButton(el.publishGasNowBtn));
+el.publishLiveGasBtn.addEventListener("click", () => handlePublishGasButton(el.publishLiveGasBtn));
+el.drawPublishGasBtn.addEventListener("click", () => handlePublishGasButton(el.drawPublishGasBtn));
 
 el.quickDownloadBtn.addEventListener("click", () => {
   downloadJsonFile(publicDataset);
@@ -917,7 +1198,13 @@ el.importJsonInput.addEventListener("change", async (e) => {
       sessionAdminPassword
     );
     publicDataset = parsed;
-    adminState = unlocked;
+    adminState = {
+      ...unlocked,
+      gasUrl: unlocked.gasUrl || parsed.gasUrl || "",
+      gasAdminKey: unlocked.gasAdminKey || generateGasAdminKey(),
+      registrationOpen:
+        typeof unlocked.registrationOpen === "boolean" ? unlocked.registrationOpen : true,
+    };
     saveLocalOverrideData(parsed);
     loadedInfo = await loadActiveData();
     renderAll();

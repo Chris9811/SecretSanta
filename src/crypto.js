@@ -156,13 +156,110 @@ export async function decryptJson(sealed, secret) {
 }
 
 /**
- * Seals a single participant's envelope using their normalized username + password.
+ * Generates an RSA-OAEP 2048-bit keypair for zero-knowledge participant self-registration.
  */
-export async function sealParticipantEnvelope(participant, receiver, globalSalt, drawTimestamp = null) {
-  const lookupHash = await computeLookupHash(globalSalt, participant.username);
-  const secret = formatCredentialSecret(participant.username, participant.password);
+export async function generateParticipantKeypair() {
+  assertWebCryptoAvailable();
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    {
+      name: "RSA-OAEP",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["encrypt", "decrypt"]
+  );
+  const publicKeyJwk = await globalThis.crypto.subtle.exportKey("jwk", keyPair.publicKey);
+  const privateKeyJwk = await globalThis.crypto.subtle.exportKey("jwk", keyPair.privateKey);
+  return { publicKeyJwk, privateKeyJwk };
+}
 
-  const payload = receiver
+/**
+ * Hybrid encryption (RSA-OAEP + AES-GCM-256) using a participant's public JWK.
+ * Allows the Admin to seal a participant's Secret Santa envelope without knowing their password.
+ */
+export async function encryptWithPublicKey(payload, publicKeyJwk) {
+  assertWebCryptoAvailable();
+  const aesRaw = randomBytes(32);
+  const ivBytes = randomBytes(12);
+
+  const aesKey = await globalThis.crypto.subtle.importKey(
+    "raw",
+    aesRaw,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"]
+  );
+  const plaintext = TEXT_ENCODER.encode(JSON.stringify(payload));
+  const encryptedPayload = await globalThis.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: ivBytes },
+    aesKey,
+    plaintext
+  );
+
+  const rsaPublicKey = await globalThis.crypto.subtle.importKey(
+    "jwk",
+    publicKeyJwk,
+    { name: "RSA-OAEP", hash: "SHA-256" },
+    false,
+    ["encrypt"]
+  );
+  const wrappedKey = await globalThis.crypto.subtle.encrypt(
+    { name: "RSA-OAEP" },
+    rsaPublicKey,
+    aesRaw
+  );
+
+  return {
+    alg: "RSA-OAEP+AES-GCM",
+    wrappedKey: bytesToBase64(new Uint8Array(wrappedKey)),
+    iv: bytesToBase64(ivBytes),
+    ciphertext: bytesToBase64(new Uint8Array(encryptedPayload)),
+  };
+}
+
+/**
+ * Hybrid decryption using the participant's unlocked private JWK.
+ */
+export async function decryptWithPrivateKey(sealed, privateKeyJwk) {
+  assertWebCryptoAvailable();
+  if (!sealed || !sealed.wrappedKey || !sealed.iv || !sealed.ciphertext) {
+    throw new Error("Dati cifrati non validi.");
+  }
+
+  const rsaPrivateKey = await globalThis.crypto.subtle.importKey(
+    "jwk",
+    privateKeyJwk,
+    { name: "RSA-OAEP", hash: "SHA-256" },
+    false,
+    ["decrypt"]
+  );
+
+  const aesRaw = await globalThis.crypto.subtle.decrypt(
+    { name: "RSA-OAEP" },
+    rsaPrivateKey,
+    base64ToBytes(sealed.wrappedKey)
+  );
+
+  const aesKey = await globalThis.crypto.subtle.importKey(
+    "raw",
+    aesRaw,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"]
+  );
+
+  const decrypted = await globalThis.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: base64ToBytes(sealed.iv) },
+    aesKey,
+    base64ToBytes(sealed.ciphertext)
+  );
+  return JSON.parse(TEXT_DECODER.decode(decrypted));
+}
+
+function buildEnvelopePayload(participant, receiver, drawTimestamp) {
+  return receiver
     ? {
         status: "drawn",
         giverName: participant.displayName,
@@ -181,16 +278,83 @@ export async function sealParticipantEnvelope(participant, receiver, globalSalt,
         receiverHint: "",
         drawTimestamp: null,
       };
+}
 
+/**
+ * Builds a complete self-registration payload on the participant's device:
+ * the password never leaves the device in plaintext.
+ */
+export async function buildSelfRegistrationBundle({
+  displayName,
+  username,
+  password,
+  wishlistHint = "",
+  globalSalt,
+}) {
+  const normalized = normalizeUsername(username);
+  if (!displayName?.trim() || !normalized || !password) {
+    throw new Error("Nome, username e password sono obbligatori.");
+  }
+  if (!globalSalt) {
+    throw new Error("Evento non ancora pronto per le registrazioni.");
+  }
+
+  const { publicKeyJwk, privateKeyJwk } = await generateParticipantKeypair();
+  const secret = formatCredentialSecret(normalized, password);
+  const encryptedPrivateKey = await encryptJson(privateKeyJwk, secret);
+  const lookupHash = await computeLookupHash(globalSalt, normalized);
+
+  const waitingPayload = buildEnvelopePayload(
+    { displayName: displayName.trim(), username: normalized, wishlistHint: wishlistHint.trim() },
+    null,
+    null
+  );
+  const waitingSealed = await encryptWithPublicKey(waitingPayload, publicKeyJwk);
+
+  return {
+    displayName: displayName.trim(),
+    username: normalized,
+    wishlistHint: wishlistHint.trim(),
+    publicKeyJwk,
+    encryptedPrivateKey,
+    waitingEnvelope: {
+      mode: "keypair",
+      lookupHash,
+      encryptedPrivateKey,
+      ...waitingSealed,
+    },
+  };
+}
+
+/**
+ * Seals a single participant's envelope using either their publicKeyJwk (self-registered)
+ * or their password (admin-created).
+ */
+export async function sealParticipantEnvelope(participant, receiver, globalSalt, drawTimestamp = null) {
+  const lookupHash = await computeLookupHash(globalSalt, participant.username);
+  const payload = buildEnvelopePayload(participant, receiver, drawTimestamp);
+
+  if (participant.publicKeyJwk && participant.encryptedPrivateKey) {
+    const sealed = await encryptWithPublicKey(payload, participant.publicKeyJwk);
+    return {
+      mode: "keypair",
+      lookupHash,
+      encryptedPrivateKey: participant.encryptedPrivateKey,
+      ...sealed,
+    };
+  }
+
+  const secret = formatCredentialSecret(participant.username, participant.password);
   const sealed = await encryptJson(payload, secret);
   return {
+    mode: "password",
     lookupHash,
     ...sealed,
   };
 }
 
 /**
- * Attempts to unlock a participant's envelope from the public santa-data.json.
+ * Attempts to unlock a participant's envelope from the public dataset.
  * Returns the decrypted payload, or throws a generic authentication error.
  */
 export async function openParticipantEnvelope(data, username, password) {
@@ -198,18 +362,27 @@ export async function openParticipantEnvelope(data, username, password) {
   if (!normalized || !password) {
     throw new Error("Inserisci username e password.");
   }
-  if (!data || !data.initialized || !Array.isArray(data.envelopes)) {
+  if (!data || !data.initialized) {
     throw new Error("Evento non ancora inizializzato.");
   }
 
   const lookupHash = await computeLookupHash(data.globalSalt, normalized);
-  const envelope = data.envelopes.find((env) => env.lookupHash === lookupHash);
+  const allEnvelopes = [
+    ...(Array.isArray(data.envelopes) ? data.envelopes : []),
+    ...(Array.isArray(data.pendingEnvelopes) ? data.pendingEnvelopes : []),
+  ];
+  const envelope = allEnvelopes.find((env) => env.lookupHash === lookupHash);
   if (!envelope) {
     throw new Error("Username o password non validi.");
   }
 
+  const secret = formatCredentialSecret(normalized, password);
   try {
-    return await decryptJson(envelope, formatCredentialSecret(normalized, password));
+    if (envelope.mode === "keypair" || envelope.encryptedPrivateKey) {
+      const privateKeyJwk = await decryptJson(envelope.encryptedPrivateKey, secret);
+      return await decryptWithPrivateKey(envelope, privateKeyJwk);
+    }
+    return await decryptJson(envelope, secret);
   } catch {
     throw new Error("Username o password non validi.");
   }

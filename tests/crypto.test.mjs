@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   generateSalt,
+  buildSelfRegistrationBundle,
   sealParticipantEnvelope,
   openParticipantEnvelope,
   sealAdminVault,
@@ -96,5 +97,75 @@ test("adminVault seals and unseals only with correct admin credentials", async (
   await assert.rejects(
     () => openAdminVault(vault, "admin", "sbagliata"),
     /non valide/
+  );
+});
+
+test("self-registered keypair flow works without exposing password to admin", async () => {
+  const globalSalt = generateSalt();
+  const bundleMario = await buildSelfRegistrationBundle({
+    displayName: "Mario Rossi",
+    username: "Mario",
+    password: "MiaPasswordSegreta",
+    wishlistHint: "Vinili rock",
+    globalSalt,
+  });
+
+  // Waiting state immediately after self-registration
+  const waitingView = await openParticipantEnvelope(
+    {
+      initialized: true,
+      globalSalt,
+      envelopes: [],
+      pendingEnvelopes: [bundleMario.waitingEnvelope],
+    },
+    "mario",
+    "MiaPasswordSegreta"
+  );
+  assert.equal(waitingView.status, "waiting");
+  assert.equal(waitingView.giverName, "Mario Rossi");
+
+  // Admin stores ONLY publicKeyJwk + encryptedPrivateKey (no plaintext password!)
+  const marioAdminRecord = {
+    id: "reg_1",
+    displayName: bundleMario.displayName,
+    username: bundleMario.username,
+    password: "",
+    wishlistHint: bundleMario.wishlistHint,
+    selfRegistered: true,
+    publicKeyJwk: bundleMario.publicKeyJwk,
+    encryptedPrivateKey: bundleMario.encryptedPrivateKey,
+  };
+  const giulia = {
+    id: "reg_2",
+    displayName: "Giulia Bianchi",
+    username: "giulia",
+    password: "pwd",
+    wishlistHint: "Libro di cucina",
+  };
+
+  const drawnEnvelope = await sealParticipantEnvelope(
+    marioAdminRecord,
+    giulia,
+    globalSalt,
+    "2026-11-28T15:00:00.000Z"
+  );
+
+  const opened = await openParticipantEnvelope(
+    { initialized: true, globalSalt, envelopes: [drawnEnvelope] },
+    "mario",
+    "MiaPasswordSegreta"
+  );
+  assert.equal(opened.status, "drawn");
+  assert.equal(opened.receiverName, "Giulia Bianchi");
+  assert.equal(opened.receiverHint, "Libro di cucina");
+
+  await assert.rejects(
+    () =>
+      openParticipantEnvelope(
+        { initialized: true, globalSalt, envelopes: [drawnEnvelope] },
+        "mario",
+        "PasswordErrata"
+      ),
+    /non validi/
   );
 });

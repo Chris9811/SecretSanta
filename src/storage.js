@@ -10,6 +10,7 @@ import {
   sealAdminVault,
   sealParticipantEnvelope,
 } from "./crypto.js";
+import { fetchGasPublicState, isValidGasUrl } from "./gas.js";
 
 export const LOCAL_DATA_KEY = "secret_santa_published_override_v1";
 export const LOCAL_GITHUB_CFG_KEY = "secret_santa_github_cfg_v1";
@@ -19,6 +20,8 @@ export function createEmptyPublicData() {
     version: 1,
     initialized: false,
     globalSalt: "",
+    gasUrl: "",
+    registrationOpen: true,
     event: {
       name: "Secret Santa",
       budget: "",
@@ -117,12 +120,76 @@ export async function loadActiveData() {
 }
 
 /**
+ * Loads the live dataset for participants (index.html), merging ./data/santa-data.json,
+ * any local preview override, and live state/registrations from Google Apps Script.
+ */
+export async function loadParticipantViewData() {
+  const base = await loadActiveData();
+  let dataset = { ...base.data, pendingEnvelopes: [], gasConnected: false, gasError: null };
+
+  // Also check if ?gas=... override is passed in URL (useful for quick testing)
+  const gasUrl = dataset.gasUrl || "";
+  if (gasUrl && isValidGasUrl(gasUrl)) {
+    try {
+      const gasRes = await fetchGasPublicState(gasUrl);
+      const remotePublic = gasRes.publicState;
+      const baseTime = dataset.updatedAt ? Date.parse(dataset.updatedAt) : 0;
+      const gasTime = remotePublic?.updatedAt ? Date.parse(remotePublic.updatedAt) : 0;
+
+      if (remotePublic && remotePublic.initialized && gasTime >= baseTime) {
+        dataset = {
+          ...dataset,
+          ...remotePublic,
+          gasUrl,
+        };
+      }
+      dataset.registrationOpen =
+        typeof gasRes.registrationOpen === "boolean"
+          ? gasRes.registrationOpen
+          : dataset.registrationOpen !== false;
+      dataset.pendingEnvelopes = Array.isArray(gasRes.pendingEnvelopes)
+        ? gasRes.pendingEnvelopes
+        : [];
+      dataset.registrationCount = gasRes.registrationCount || 0;
+      dataset.gasConnected = true;
+    } catch (err) {
+      dataset.gasError = err.message || "Impossibile contattare Google Apps Script.";
+    }
+  }
+
+  return {
+    ...base,
+    data: dataset,
+  };
+}
+
+/**
+ * Extracts the lightweight public payload (without adminVault) for Google Apps Script.
+ */
+export function extractPublicStateForGas(fullData) {
+  return {
+    version: fullData.version || 1,
+    initialized: Boolean(fullData.initialized),
+    globalSalt: fullData.globalSalt || "",
+    gasUrl: fullData.gasUrl || "",
+    registrationOpen: fullData.registrationOpen !== false,
+    event: fullData.event || { name: "Secret Santa", budget: "", date: "", notes: "" },
+    drawCompleted: Boolean(fullData.drawCompleted),
+    updatedAt: fullData.updatedAt || new Date().toISOString(),
+    envelopes: Array.isArray(fullData.envelopes) ? fullData.envelopes : [],
+  };
+}
+
+/**
  * Compiles the full encrypted santa-data.json document from the admin state.
  */
 export async function buildPublicDataFromAdminState({
   adminUsername,
   adminPassword,
   globalSalt,
+  gasUrl = "",
+  gasAdminKey = "",
+  registrationOpen = true,
   event,
   participants,
   exclusions,
@@ -159,6 +226,9 @@ export async function buildPublicDataFromAdminState({
 
   const adminState = {
     adminUsername,
+    gasUrl: gasUrl || "",
+    gasAdminKey: gasAdminKey || "",
+    registrationOpen: Boolean(registrationOpen),
     event,
     participants,
     exclusions,
@@ -173,6 +243,8 @@ export async function buildPublicDataFromAdminState({
     version: 1,
     initialized: true,
     globalSalt: salt,
+    gasUrl: gasUrl || "",
+    registrationOpen: Boolean(registrationOpen),
     event: {
       name: event.name || "Secret Santa",
       budget: event.budget || "",

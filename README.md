@@ -1,50 +1,43 @@
-# 🎁 Secret Santa App (GitHub Pages, senza Database)
+# 🎁 Secret Santa App (GitHub Pages + Google Apps Script, senza DB)
 
-Applicazione web statica per organizzare un **Secret Santa** completo di **area admin**, **login con username e password per ogni partecipante**, **esclusioni flessibili**, **estrazione casuale** e **massima privacy**, pensata per essere ospitata gratuitamente su **GitHub Pages** senza alcun database né backend.
+Applicazione web statica per organizzare un **Secret Santa** su **GitHub Pages** senza database:
+- I partecipanti si **registrano autonomamente** scegliendo nome, username, password e wishlist.
+- L'organizzatore imposta le **esclusioni** fra partecipanti, esegue l'**estrazione casuale** e pubblica il risultato.
+- Ogni utente accede con `username` e `password` e può vedere **solo** la persona a cui farà il regalo.
 
 ## ✨ Funzionalità principali
 
 - **Area Partecipanti (`index.html`)**:
-  - Login individuale tramite `username` e `password`.
-  - Ogni utente può vedere **solo** la persona a cui deve fare il regalo (con eventuale wishlist/suggerimento).
-  - Animazione di apertura pacco regalo con pulsante **"Nascondi nome"** anti-curiosi.
+  - **Registrazione autonoma (`📝 Registrati`)** tramite Google Apps Script collegato a un Google Foglio.
+  - **Login individuale (`🔑 Accedi`)** con stato di attesa prima dell'estrazione e rivelazione animata del pacco regalo dopo l'estrazione (con pulsante **Nascondi nome**).
 - **Area Admin (`admin.html`)**:
-  - Gestione evento (nome, budget, data scambio, note).
-  - Gestione partecipanti (aggiunta, modifica, eliminazione, generatore password, importazione multipla CSV/testo, copia messaggi d'invito pronti per WhatsApp/Telegram).
-  - **Esclusioni fra partecipanti**:
-    - Esclusioni **bidirezionali** (es. coppie `A ↔ B`) o **direzionali** (`A ↛ B`).
-    - **Matrice interattiva** per attivare/disattivare velocemente le esclusioni.
-    - **Verifica di fattibilità in tempo reale** per evitare configurazioni impossibili.
-  - **Estrazione casuale** (algoritmo con backtracking MRV + forward checking e shuffle crittografico `crypto.getRandomValues`), con opzione per evitare scambi diretti (`A → B` e `B → A`).
-  - Riepilogo abbinamenti **nascosto di default** (anti-spoiler se anche l'admin partecipa).
+  - Scheda **📝 Registrazione Google** con codice `Code.gs` pronto da copiare (vedi anche [`gas/Code.gs`](gas/Code.gs)) e test connessione.
+  - Sincronizzazione automatica/manuale degli iscritti da Google, più aggiunta/modifica manuale o import CSV.
+  - **Esclusioni fra partecipanti** (bidirezionali `A ↔ B` o direzionali `A ↛ B`, matrice interattiva, verifica di fattibilità in tempo reale).
+  - **Estrazione casuale** (backtracking MRV + shuffle crittografico `crypto.getRandomValues`) con riepilogo nascosto di default (anti-spoiler).
+  - Pubblicazione live su Google Apps Script e/o aggiornamento di [`data/santa-data.json`](data/santa-data.json) su GitHub Pages.
 
-## 🔐 Come funziona senza Database (e perché è sicuro)
+## 🔐 Sicurezza e Privacy (Zero Password in Chiaro)
 
-Tutti i dati vengono salvati in un unico file JSON statico: [`data/santa-data.json`](data/santa-data.json).
-
-Per impedire che qualcuno apra `data/santa-data.json` su GitHub e legga gli abbinamenti o le password altrui:
-1. Ogni partecipante ha una propria **busta cifrata** (`envelopes`) protetta con **PBKDF2 (HMAC-SHA256) + AES-GCM-256** derivati dal suo `username + password`.
-2. Anche l'intero stato dell'organizzatore (`adminVault`: lista utenti, password, esclusioni, abbinamenti) è cifrato con le **credenziali Admin**.
-3. Le modifiche fatte in Admin vengono salvate subito come bozza locale in `localStorage` per test immediati, e poi pubblicate sostituendo `data/santa-data.json` (via download + `git push`, oppure direttamente dal pannello Admin tramite **GitHub REST API** con Personal Access Token).
+- Quando un partecipante si registra da solo, il browser genera una coppia di chiavi **RSA-OAEP (2048 bit)** e cifra la chiave privata sul dispositivo con **PBKDF2-HMAC-SHA256 + AES-GCM-256** derivati dal suo `username + password`.
+- Su Google Foglio vengono salvati solo la chiave pubblica e la chiave privata cifrata: **né Google né l'Admin conoscono la password del partecipante**.
+- Durante l'estrazione, l'Admin cifra la busta del destinatario con la chiave pubblica di ciascun partecipante, mentre `adminVault` resta cifrato con le credenziali Admin.
 
 ## 🚀 Avvio locale e test
 
 Richiede Node.js (v20+):
 
 ```bash
-# Esegui i test automatici (algoritmo estrazione, esclusioni, crittografia)
 npm test
-
-# Avvia il server statico locale su http://localhost:4173
 npm start
 ```
 
-> **Nota**: Web Crypto API richiede un contesto sicuro (`https://` come GitHub Pages, oppure `http://localhost`). Non aprire i file tramite `file://`.
+> **Nota**: Web Crypto API richiede `https://` (GitHub Pages) oppure `http://localhost`.
 
-## 🌐 Pubblicazione su GitHub Pages
+## 🌐 Configurazione su GitHub Pages + Google Apps Script
 
-1. Crea un repository su GitHub e fai push di questa cartella.
-2. Nelle impostazioni del repository (**Settings → Pages**), seleziona **Deploy from a branch** → branch `main` e cartella `/ (root)`.
-3. Apri `https://<tuo-utente>.github.io/<tuo-repo>/admin.html` per configurare evento, partecipanti, esclusioni ed eseguire l'estrazione.
-4. Nella scheda **Salva & GitHub Pages**, scarica `santa-data.json` (e sostituisci `data/santa-data.json` facendo push) oppure usa la pubblicazione diretta tramite token GitHub.
-5. Invia ai partecipanti il link `https://<tuo-utente>.github.io/<tuo-repo>/` insieme al loro username e password!
+1. Apri `https://chris9811.github.io/SecretSanta/admin.html` e crea evento + credenziali Admin.
+2. Vai nella scheda **📝 Registrazione Google**, crea un foglio su `sheets.new`, apri **Estensioni → Apps Script**, incolla il codice copiato dall'app e fai **Esegui il deployment → App web** (*Esegui come: Me*, *Chi ha accesso: Chiunque*).
+3. Incolla l'URL `/exec` in Admin e salva.
+4. Vai in **🚀 Pubblica** e pubblica una volta `data/santa-data.json` su GitHub (con token o scaricando il file) così il sito su GitHub Pages conosce l'URL dello script.
+5. Condividi `https://chris9811.github.io/SecretSanta/` con i partecipanti: si registreranno da soli, poi li sincronizzi in Admin, imposti le esclusioni, estrai e pubblichi live su Google!

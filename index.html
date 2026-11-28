@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Secret Santa — Accedi e Scopri il Tuo Regalo</title>
+    <title>Secret Santa — Accedi o Registrati</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -37,24 +37,23 @@
           <div>
             <h2 class="card-title">Evento non ancora configurato</h2>
             <p class="card-subtitle">
-              L'organizzatore non ha ancora pubblicato i partecipanti o l'estrazione su questo sito.
+              L'organizzatore non ha ancora configurato questo evento Secret Santa.
             </p>
           </div>
         </div>
         <div class="alert alert-info">
-          Sei l'organizzatore? Accedi all'Area Admin per inserire i partecipanti, impostare le
-          esclusioni, eseguire l'estrazione e pubblicare <code>data/santa-data.json</code>.
+          Sei l'organizzatore? Accedi all'Area Admin per configurare l'evento, collegare la
+          registrazione autonoma (Google Apps Script) e pubblicare <code>data/santa-data.json</code>.
         </div>
         <a href="./admin.html" class="btn btn-primary btn-block">Vai alla Pagina Admin</a>
       </section>
 
-      <section id="login-card" class="card hidden">
+      <section id="auth-card" class="card hidden">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Accedi al tuo Secret Santa</h2>
-            <p class="card-subtitle">
-              Inserisci username e password ricevuti dall'organizzatore. Potrai vedere
-              <strong>solo</strong> la persona a cui dovrai fare il regalo.
+            <h2 class="card-title" id="auth-card-title">Partecipa al Secret Santa</h2>
+            <p class="card-subtitle" id="auth-card-subtitle">
+              Accedi con le tue credenziali oppure registrati autonomamente all'evento.
             </p>
           </div>
         </div>
@@ -62,45 +61,133 @@
         <div id="event-meta-login" class="event-meta"></div>
         <div id="event-notes-login" class="notes-box hidden"></div>
 
-        <div id="login-error" class="alert alert-error hidden" role="alert"></div>
+        <div id="auth-mode-tabs" class="segmented-tabs hidden" role="tablist">
+          <button type="button" id="mode-login-btn" class="segmented-tab is-active" data-mode="login">
+            🔑 Accedi
+          </button>
+          <button type="button" id="mode-register-btn" class="segmented-tab" data-mode="register">
+            📝 Registrati
+          </button>
+        </div>
 
-        <form id="login-form" class="form-grid" style="margin-top: 16px;">
-          <div class="field">
-            <label for="login-username">Username</label>
-            <input
-              id="login-username"
-              type="text"
-              autocomplete="username"
-              placeholder="es. mario.rossi"
-              required
-            />
-          </div>
+        <div id="gas-warning-banner" class="alert alert-warning hidden"></div>
 
-          <div class="field">
-            <label for="login-password">Password</label>
-            <div class="input-with-action">
+        <!-- LOGIN PANEL -->
+        <div id="panel-login">
+          <div id="login-error" class="alert alert-error hidden" role="alert"></div>
+          <div id="login-success" class="alert alert-success hidden" role="status"></div>
+
+          <form id="login-form" class="form-grid" style="margin-top: 12px;">
+            <div class="field">
+              <label for="login-username">Username</label>
               <input
-                id="login-password"
-                type="password"
-                autocomplete="current-password"
-                placeholder="Inserisci la tua password"
+                id="login-username"
+                type="text"
+                autocomplete="username"
+                placeholder="es. mario.rossi"
                 required
               />
-              <button
-                type="button"
-                id="toggle-password-btn"
-                class="btn btn-secondary btn-sm"
-                aria-label="Mostra o nascondi password"
-              >
-                👁️
-              </button>
             </div>
+
+            <div class="field">
+              <label for="login-password">Password</label>
+              <div class="input-with-action">
+                <input
+                  id="login-password"
+                  type="password"
+                  autocomplete="current-password"
+                  placeholder="Inserisci la tua password"
+                  required
+                />
+                <button
+                  type="button"
+                  id="toggle-password-btn"
+                  class="btn btn-secondary btn-sm"
+                  aria-label="Mostra o nascondi password"
+                >
+                  👁️
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">
+              Accedi
+            </button>
+          </form>
+        </div>
+
+        <!-- SELF-REGISTRATION PANEL -->
+        <div id="panel-register" class="hidden">
+          <div id="register-closed-box" class="alert alert-warning hidden">
+            <strong>Registrazioni chiuse.</strong> L'organizzatore ha chiuso le iscrizioni (o
+            l'estrazione è già stata effettuata). Se sei già iscritto, passa alla scheda
+            <strong>Accedi</strong>.
           </div>
 
-          <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">
-            Accedi
-          </button>
-        </form>
+          <div id="register-error" class="alert alert-error hidden" role="alert"></div>
+
+          <form id="register-form" class="form-grid" style="margin-top: 12px;">
+            <div class="field">
+              <label for="reg-name">Nome e Cognome</label>
+              <input
+                id="reg-name"
+                type="text"
+                autocomplete="name"
+                placeholder="es. Mario Rossi"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="reg-username">Scegli uno Username</label>
+              <input
+                id="reg-username"
+                type="text"
+                autocomplete="username"
+                placeholder="es. mario.rossi"
+                required
+              />
+              <span class="field-hint">Lo userai insieme alla password per vedere il tuo abbinamento.</span>
+            </div>
+
+            <div class="form-grid form-grid--2">
+              <div class="field">
+                <label for="reg-password">Scegli una Password</label>
+                <input
+                  id="reg-password"
+                  type="password"
+                  autocomplete="new-password"
+                  minlength="4"
+                  placeholder="Minimo 4 caratteri"
+                  required
+                />
+              </div>
+              <div class="field">
+                <label for="reg-password-confirm">Conferma Password</label>
+                <input
+                  id="reg-password-confirm"
+                  type="password"
+                  autocomplete="new-password"
+                  minlength="4"
+                  placeholder="Ripeti password"
+                  required
+                />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="reg-hint">Idee regalo / Wishlist (opzionale)</label>
+              <textarea
+                id="reg-hint"
+                placeholder="Cosa ti piacerebbe ricevere? Sarà visibile solo a chi ti pesca."
+              ></textarea>
+            </div>
+
+            <button type="submit" id="reg-submit-btn" class="btn btn-green btn-block">
+              📝 Registrati al Secret Santa
+            </button>
+          </form>
+        </div>
       </section>
 
       <section id="participant-card" class="card hidden">
@@ -117,8 +204,9 @@
 
         <div id="waiting-box" class="alert alert-warning hidden" style="margin-top: 18px;">
           <strong>Estrazione non ancora eseguita.</strong><br />
-          Le tue credenziali sono valide! L'organizzatore non ha ancora avviato l'estrazione
-          casuale: torna su questa pagina dopo che avrà effettuato il sorteggio.
+          Il tuo account è attivo! Appena tutti si saranno registrati e l'organizzatore avrà
+          eseguito l'estrazione casuale, torna su questa pagina e accedi per scoprire a chi farai il
+          regalo.
         </div>
 
         <div id="gift-stage" class="gift-stage hidden">

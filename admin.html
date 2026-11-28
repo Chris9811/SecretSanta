@@ -25,7 +25,7 @@
           </div>
         </a>
         <div class="btn-row">
-          <a href="./index.html" class="nav-pill">🎁 Login Partecipanti</a>
+          <a href="./index.html" class="nav-pill">🎁 Pagina Partecipanti</a>
           <button type="button" id="admin-logout-btn" class="nav-pill hidden">🚪 Esci Admin</button>
         </div>
       </header>
@@ -130,6 +130,9 @@
             <span id="sync-status-detail" style="opacity: 0.85; margin-left: 6px;"></span>
           </div>
           <div class="btn-row">
+            <button type="button" id="quick-sync-gas-btn" class="btn btn-green btn-sm hidden">
+              🔄 Sincronizza Iscritti
+            </button>
             <button type="button" id="quick-download-btn" class="btn btn-secondary btn-sm">
               ⬇️ Scarica santa-data.json
             </button>
@@ -146,8 +149,11 @@
           <button type="button" class="tab-btn" data-tab="draw">
             🎲 Estrazione
           </button>
+          <button type="button" class="tab-btn" data-tab="registration">
+            📝 Registrazione Google
+          </button>
           <button type="button" class="tab-btn" data-tab="publish">
-            🚀 Salva & GitHub Pages
+            🚀 Pubblica
           </button>
           <button type="button" class="tab-btn" data-tab="settings">
             ⚙️ Evento & Sicurezza
@@ -160,14 +166,23 @@
             <div>
               <h2 class="card-title">Gestione Partecipanti</h2>
               <p class="card-subtitle">
-                Ogni partecipante effettua il login con il proprio username e password.
+                I partecipanti possono registrarsi da soli (se hai collegato Google Apps Script)
+                oppure puoi aggiungerli o modificarli anche qui.
               </p>
             </div>
             <div class="btn-row">
+              <button type="button" id="sync-gas-btn" class="btn btn-green btn-sm hidden">
+                🔄 Sincronizza Iscritti da Google
+              </button>
               <button type="button" id="copy-all-invites-btn" class="btn btn-secondary btn-sm">
                 📋 Copia messaggi invito
               </button>
             </div>
+          </div>
+
+          <div id="gas-not-configured-hint" class="alert alert-info hidden">
+            Vuoi che i partecipanti si registrino autonomamente dal sito? Configura il collegamento
+            gratuito nella scheda <strong>📝 Registrazione Google</strong>.
           </div>
 
           <div id="participant-form-error" class="alert alert-error hidden"></div>
@@ -183,10 +198,10 @@
                 <label for="p-username">Username</label>
                 <input id="p-username" type="text" placeholder="es. mario.rossi" required />
               </div>
-              <div class="field">
+              <div class="field" id="p-password-field">
                 <label for="p-password">Password</label>
                 <div class="input-with-action">
-                  <input id="p-password" type="text" placeholder="Password" required />
+                  <input id="p-password" type="text" placeholder="Password" />
                   <button
                     type="button"
                     id="p-gen-pwd-btn"
@@ -224,7 +239,7 @@
                 <tr>
                   <th>Nome</th>
                   <th>Username</th>
-                  <th>Password</th>
+                  <th>Accesso / Password</th>
                   <th>Suggerimenti</th>
                   <th>Azioni</th>
                 </tr>
@@ -323,11 +338,18 @@
               <input type="checkbox" id="avoid-mutual-pairs" />
               Evita scambi diretti reciproci (se A pesca B, B non può pescare A)
             </label>
+            <label class="checkbox-row" id="close-reg-on-draw-wrap">
+              <input type="checkbox" id="close-reg-on-draw" checked />
+              Chiudi automaticamente le nuove registrazioni dopo l'estrazione
+            </label>
           </div>
 
           <div class="btn-row">
             <button type="button" id="run-draw-btn" class="btn btn-primary">
               🎲 Esegui Estrazione Casuale
+            </button>
+            <button type="button" id="draw-publish-gas-btn" class="btn btn-green hidden">
+              ☁️ Pubblica Estrazione su Google (Live)
             </button>
             <button type="button" id="clear-draw-btn" class="btn btn-danger hidden">
               🗑️ Azzera Estrazione
@@ -356,23 +378,101 @@
           </div>
         </div>
 
-        <!-- TAB: PUBLISH -->
-        <div id="tab-publish" class="card hidden">
+        <!-- TAB: GOOGLE REGISTRATION -->
+        <div id="tab-registration" class="card hidden">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Salvataggio & Pubblicazione su GitHub Pages</h2>
+              <h2 class="card-title">Registrazione Autonoma con Google Apps Script</h2>
               <p class="card-subtitle">
-                Nessun database richiesto: tutti i dati e le buste cifrate dei partecipanti vengono
-                salvati nel file statico <code>data/santa-data.json</code>.
+                Permette ai partecipanti di registrarsi da soli scegliendo username e password,
+                salvando tutto in un tuo Google Foglio gratuito (senza DB). La loro password resta
+                cifrata sul loro dispositivo.
               </p>
             </div>
           </div>
 
+          <div class="form-grid" style="margin-bottom: 18px;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="cfg-registration-open" checked />
+              Registrazioni aperte ai partecipanti nella pagina iniziale
+            </label>
+          </div>
+
           <div class="alert alert-info">
-            <strong>Come funziona senza DB:</strong> Ogni modifica viene salvata subito nella bozza
-            locale del browser (puoi già testare il login nella pagina partecipanti su questo
-            dispositivo). Per rendere l'evento disponibile a tutti su GitHub Pages, aggiorna il file
-            <code>data/santa-data.json</code> nel repository.
+            <strong>Configurazione rapida in 4 passi (una volta sola):</strong>
+            <ol style="margin: 8px 0 0; padding-left: 20px; line-height: 1.6;">
+              <li>Apri <a href="https://sheets.new" target="_blank" rel="noopener">sheets.new</a> per creare un nuovo Google Foglio.</li>
+              <li>Nel menu in alto clicca <strong>Estensioni → Apps Script</strong>.</li>
+              <li>Cancella il codice presente, incolla il codice generato qui sotto e salva (Ctrl+S).</li>
+              <li>Clicca <strong>Esegui il deployment → Nuovo deployment → Tipo: App web</strong>, imposta <em>Esegui come: Me</em> e <em>Chi ha accesso: Chiunque</em>, autorizza e incolla qui sotto l'URL <code>/exec</code> ottenuto.</li>
+            </ol>
+          </div>
+
+          <div class="btn-row" style="margin-bottom: 12px;">
+            <button type="button" id="copy-gas-code-btn" class="btn btn-secondary">
+              📋 Copia Codice Google Apps Script
+            </button>
+          </div>
+
+          <details style="margin-bottom: 18px;">
+            <summary style="cursor: pointer; font-weight: 700; font-size: 0.9rem;">
+              👁️ Mostra codice Google Apps Script (include chiave admin generata)
+            </summary>
+            <pre id="gas-code-preview" class="code-block"></pre>
+          </details>
+
+          <div id="gas-test-status" class="alert hidden"></div>
+
+          <form id="gas-config-form" class="form-grid">
+            <div class="field">
+              <label for="cfg-gas-url">URL Web App Google Apps Script</label>
+              <input
+                id="cfg-gas-url"
+                type="text"
+                placeholder="https://script.google.com/macros/s/.../exec"
+              />
+              <span class="field-hint">
+                Dopo aver salvato questo URL, ricordati di pubblicare una volta <code>data/santa-data.json</code> su GitHub (scheda <strong>🚀 Pubblica</strong>) così tutti i dispositivi sapranno dove inviare le registrazioni.
+              </span>
+            </div>
+
+            <div class="btn-row">
+              <button type="submit" id="save-gas-btn" class="btn btn-green">
+                🔌 Testa e Salva URL Google Script
+              </button>
+              <button type="button" id="publish-gas-now-btn" class="btn btn-primary">
+                ☁️ Invia Stato Attuale a Google
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- TAB: PUBLISH -->
+        <div id="tab-publish" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Pubblicazione Live & GitHub Pages</h2>
+              <p class="card-subtitle">
+                Puoi aggiornare i partecipanti istantaneamente via Google Apps Script oppure
+                aggiornare il file statico <code>data/santa-data.json</code> su GitHub Pages.
+              </p>
+            </div>
+          </div>
+
+          <div id="live-gas-publish-box" class="alert alert-success hidden" style="margin-bottom: 16px;">
+            <strong>Collegamento Google Apps Script attivo!</strong> Puoi pubblicare subito
+            l'estrazione e le modifiche evento senza dover fare commit su GitHub ogni volta.
+            <div style="margin-top: 10px;">
+              <button type="button" id="publish-live-gas-btn" class="btn btn-green btn-sm">
+                ☁️ Pubblica Stato Live su Google
+              </button>
+            </div>
+          </div>
+
+          <div class="alert alert-info">
+            <strong>File statico GitHub Pages (<code>data/santa-data.json</code>):</strong>
+            necessario quando configuri l'evento la prima volta o quando imposti/cambi l'URL di
+            Google Apps Script.
           </div>
 
           <div class="btn-row" style="margin-bottom: 20px;">
@@ -391,12 +491,12 @@
           <hr class="divider" />
 
           <h3 style="margin: 0 0 8px; font-size: 1.05rem;">
-            Pubblicazione diretta su GitHub (senza usare git da terminale)
+            Pubblica <code>data/santa-data.json</code> direttamente su GitHub
           </h3>
           <p class="muted" style="margin-top: 0;">
-            Opzionale: inserisci un Fine-Grained Personal Access Token GitHub con permesso
-            <code>Contents: Read and write</code> sul tuo repository per aggiornare direttamente
-            <code>data/santa-data.json</code>. Il token non viene mai salvato nel file JSON.
+            Inserisci un Fine-Grained Personal Access Token GitHub con permesso
+            <code>Contents: Read and write</code> sul repository per aggiornare
+            <code>data/santa-data.json</code> in un click. Il token non viene salvato nel JSON.
           </p>
 
           <div id="github-publish-status" class="alert hidden"></div>
@@ -405,7 +505,13 @@
             <div class="form-grid form-grid--3">
               <div class="field">
                 <label for="gh-repo">Repository (owner/repo)</label>
-                <input id="gh-repo" type="text" placeholder="es. Chris9811/SecretSanta" value="Chris9811/SecretSanta" required />
+                <input
+                  id="gh-repo"
+                  type="text"
+                  placeholder="es. Chris9811/SecretSanta"
+                  value="Chris9811/SecretSanta"
+                  required
+                />
               </div>
               <div class="field">
                 <label for="gh-branch">Branch</label>

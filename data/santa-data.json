@@ -2,6 +2,8 @@
   "version": 1,
   "initialized": false,
   "globalSalt": "",
+  "gasUrl": "",
+  "registrationOpen": true,
   "event": {
     "name": "Secret Santa",
     "budget": "",
