@@ -82,19 +82,26 @@ export async function loadActiveData() {
     remoteError = err;
   }
 
+  const remoteTime = remote?.updatedAt ? Date.parse(remote.updatedAt) : 0;
+  const localTime = local?.updatedAt ? Date.parse(local.updatedAt) : 0;
+
   if (local && local.initialized) {
-    const remoteTime = remote?.updatedAt ? Date.parse(remote.updatedAt) : 0;
-    const localTime = local.updatedAt ? Date.parse(local.updatedAt) : 0;
-    const hasUnsyncedChanges =
-      !remote ||
-      !remote.initialized ||
-      localTime > remoteTime ||
-      JSON.stringify(local) !== JSON.stringify(remote);
+    // If remote santa-data.json is newer or equal, discard stale local override so updates take effect immediately
+    if (remote && remote.initialized && remoteTime >= localTime) {
+      clearLocalOverrideData();
+      return {
+        data: remote,
+        source: "remote",
+        hasUnsyncedChanges: false,
+        remote,
+        remoteError: null,
+      };
+    }
 
     return {
       data: local,
       source: "local",
-      hasUnsyncedChanges,
+      hasUnsyncedChanges: true,
       remote,
       remoteError,
     };
