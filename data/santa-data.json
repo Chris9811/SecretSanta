@@ -1,17 +1,22 @@
 {
   "version": 1,
-  "initialized": false,
-  "globalSalt": "",
-  "gasUrl": "",
+  "initialized": true,
+  "globalSalt": "99Wtt5ObQc+R3+BtWJ+x5w==",
+  "gasUrl": "https://script.google.com/macros/s/AKfycbzJFbEQDPaMNdpEnpaOfuMkIUGCLcIGgZ9yCzXD3THqCo8FsQru8bWZtLwnzzMRiwa8DQ/exec",
   "registrationOpen": true,
   "event": {
-    "name": "Secret Santa",
+    "name": "Secret Santa 2026",
     "budget": "",
     "date": "",
     "notes": ""
   },
   "drawCompleted": false,
-  "updatedAt": null,
-  "adminVault": null,
+  "updatedAt": "2026-11-28T15:35:15.881Z",
+  "adminVault": {
+    "salt": "+XuFacRYxVtrESb+Slxm/A==",
+    "iv": "oCkf1T6zZkP8zptI",
+    "iterations": 120000,
+    "ciphertext": "Ld3Q75klyV0WzYwrYOI7gTpQzzXtC5TmbaTGO8UG2acxxDDDncG4wSJ1PNLo5vkwoDvhqdcO4Ek/ISSCi74Si9VFaNhUG13mct/GAoD2bjQFhgrBc9bSul8Y/saELBb2HcCXUoIOx9lUex8z72cji1vGhD++hQpk51MtoI92z43NmCjRxvDcRFf5yCYQsBhnqnXfrvBLZA6xl/R/W+f5X9cRG2jxzHnqRG4qaJz2xKUeO1EKY++TKF60afZf7w86uuEl3GZ547m59V7TbHMXQOzovigZeKs5quuAyop79QGRjkJFIaj+w54wQJV9xwr7AUObCAkooFiy5Yk34BXlP4vn5XhabQI2/ag81p1l3k3Cydw+7A8VR6f40aC1xS8YdKc8qjfAeFfibB/rrubRsGM7DSxfjwXr8r9z7bi9Q6xdKJFlZ5OkYgukO2htmtI5KXw2ZO4YAvisZmQUiCdfq6vIGHT4tV1ZYnqTpiYNbzYG79CwXWtDjkDpq6cFVbn7eWPL3WFsgrfGHgcoZb3JRW/fapJ2SXUsObxBebKjYojo"
+  },
   "envelopes": []
 }
